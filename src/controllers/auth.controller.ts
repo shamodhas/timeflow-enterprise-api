@@ -17,6 +17,7 @@ import {
 } from "../config/tenantContext"
 import { registerUserInMasterLookup } from "../services/tenantProvisioner.service"
 import { cacheService } from "../services/cache.service"
+import { SaasPlatformAdmin } from "../config/masterDatabase"
 
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -130,6 +131,51 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase()
+    const explicitSlug =
+      (typeof req.body?.tenantSlug === "string" && req.body.tenantSlug.trim()) ||
+      req.header("x-workspace-slug")?.trim()
+
+    // 1. Check Global SaaS Platform SUPER_ADMIN (Tenant-Free Master Control Plane)
+    if (!explicitSlug) {
+      const platformAdmin = await SaasPlatformAdmin.findOne({
+        where: { email: normalizedEmail }
+      })
+      if (platformAdmin) {
+        if (platformAdmin.status !== "ACTIVE") {
+          res.status(403).json({
+            message: "Platform Super Admin account is suspended."
+          })
+          return
+        }
+        if (await comparePassword(password, platformAdmin.passwordHash)) {
+          const token = generateToken({
+            id: platformAdmin.id,
+            role: UserRole.SUPER_ADMIN
+          })
+          const refreshToken = generateRefreshToken({
+            id: platformAdmin.id,
+            role: UserRole.SUPER_ADMIN
+          })
+          res.status(200).json({
+            token,
+            refreshToken,
+            user: {
+              id: platformAdmin.id,
+              employeeCode: "SAAS-ROOT",
+              fullName: platformAdmin.fullName,
+              email: platformAdmin.email,
+              role: UserRole.SUPER_ADMIN,
+              status: AccountStatus.ACTIVE,
+              tenantId: null,
+              tenantSlug: null,
+              tenantName: "Global SaaS Control Plane"
+            }
+          })
+          return
+        }
+      }
+    }
+
     const user: any = await Employee.findOne({ where: { email: normalizedEmail } })
 
     if (!user) {
@@ -211,8 +257,46 @@ export const googleLogin = async (
       return
     }
 
+    const normalizedGoogleEmail = String(googleUser.email).trim().toLowerCase()
+    const explicitSlug =
+      (typeof req.body?.tenantSlug === "string" && req.body.tenantSlug.trim()) ||
+      req.header("x-workspace-slug")?.trim()
+
+    // 1. Check Global SaaS Platform SUPER_ADMIN (Tenant-Free Master Control Plane)
+    if (!explicitSlug) {
+      const platformAdmin = await SaasPlatformAdmin.findOne({
+        where: { email: normalizedGoogleEmail }
+      })
+      if (platformAdmin && platformAdmin.status === "ACTIVE") {
+        const enterpriseToken = generateToken({
+          id: platformAdmin.id,
+          role: UserRole.SUPER_ADMIN
+        })
+        const refreshToken = generateRefreshToken({
+          id: platformAdmin.id,
+          role: UserRole.SUPER_ADMIN
+        })
+        res.status(200).json({
+          token: enterpriseToken,
+          refreshToken,
+          user: {
+            id: platformAdmin.id,
+            employeeCode: "SAAS-ROOT",
+            fullName: platformAdmin.fullName,
+            email: platformAdmin.email,
+            role: UserRole.SUPER_ADMIN,
+            status: AccountStatus.ACTIVE,
+            tenantId: null,
+            tenantSlug: null,
+            tenantName: "Global SaaS Control Plane"
+          }
+        })
+        return
+      }
+    }
+
     const user: any = await Employee.findOne({
-      where: { email: String(googleUser.email).trim().toLowerCase() }
+      where: { email: normalizedGoogleEmail }
     })
 
     if (!user) {
@@ -282,11 +366,17 @@ export const refreshToken = async (
     }
 
     const decoded = verifyRefreshToken(token)
+    const isGlobalSuperAdmin =
+      decoded.role === UserRole.SUPER_ADMIN && !decoded.tenantId
     const newToken = generateToken({
       id: decoded.id,
       role: decoded.role,
-      tenantId: decoded.tenantId || getCurrentTenantId(),
-      tenantSlug: decoded.tenantSlug || getCurrentTenantSlug()
+      tenantId: isGlobalSuperAdmin
+        ? undefined
+        : decoded.tenantId || getCurrentTenantId(),
+      tenantSlug: isGlobalSuperAdmin
+        ? undefined
+        : decoded.tenantSlug || getCurrentTenantSlug()
     })
 
     res.status(200).json({ token: newToken })
@@ -297,6 +387,27 @@ export const refreshToken = async (
 
 export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const tenantCtx = getCurrentTenantContext()
+
+    // Check if Global SaaS Platform SUPER_ADMIN (Tenant-Free Control Plane)
+    if (req.user?.role === UserRole.SUPER_ADMIN && !req.user?.tenantId) {
+      const platformAdmin = await SaasPlatformAdmin.findByPk(req.user.id)
+      if (platformAdmin) {
+        res.status(200).json({
+          id: platformAdmin.id,
+          employeeCode: "SAAS-ROOT",
+          fullName: platformAdmin.fullName,
+          email: platformAdmin.email,
+          role: UserRole.SUPER_ADMIN,
+          status: platformAdmin.status,
+          tenantId: null,
+          tenantSlug: null,
+          tenantName: "Global SaaS Control Plane"
+        })
+        return
+      }
+    }
+
     const user = await Employee.findByPk(req.user?.id, {
       attributes: { exclude: ["passwordHash"] },
       include: [{ model: Department, as: "department" }]
@@ -307,7 +418,6 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
       return
     }
 
-    const tenantCtx = getCurrentTenantContext()
     res.status(200).json({
       ...user.toJSON(),
       tenantId: tenantCtx?.tenantId,

@@ -254,3 +254,65 @@ SaasTenantUserLookup.init(
     ]
   }
 )
+
+export interface SaasPlatformAdminAttributes {
+  id: string
+  fullName: string
+  email: string
+  passwordHash: string
+  status: "ACTIVE" | "SUSPENDED"
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+export class SaasPlatformAdmin
+  extends Model<
+    SaasPlatformAdminAttributes,
+    Optional<SaasPlatformAdminAttributes, "id" | "status">
+  >
+  implements SaasPlatformAdminAttributes
+{
+  declare public id: string
+  declare public fullName: string
+  declare public email: string
+  declare public passwordHash: string
+  declare public status: "ACTIVE" | "SUSPENDED"
+  declare public readonly createdAt: Date
+  declare public readonly updatedAt: Date
+}
+
+SaasPlatformAdmin.init(
+  {
+    id: {
+      type: DataTypes.UUID,
+      defaultValue: DataTypes.UUIDV4,
+      primaryKey: true
+    },
+    fullName: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      field: "full_name"
+    },
+    email: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      unique: true
+    },
+    passwordHash: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      field: "password_hash"
+    },
+    status: {
+      type: DataTypes.STRING(32),
+      allowNull: false,
+      defaultValue: "ACTIVE"
+    }
+  },
+  {
+    sequelize: masterSequelize,
+    tableName: "saas_platform_admins",
+    timestamps: true,
+    underscored: true
+  }
+)

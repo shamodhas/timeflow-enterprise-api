@@ -567,7 +567,7 @@ export const onboardNewTenant = async (input: OnboardTenantInput) => {
           fullName: input.adminFullName.trim(),
           email: normalizedEmail,
           passwordHash,
-          role: UserRole.SUPER_ADMIN,
+          role: UserRole.ADMIN,
           status: AccountStatus.ACTIVE,
           departmentId: execDept.id
         })
@@ -590,7 +590,7 @@ export const onboardNewTenant = async (input: OnboardTenantInput) => {
     email: input.adminEmail,
     tenantId: tenant.id,
     tenantSlug: tenant.slug,
-    role: UserRole.SUPER_ADMIN
+    role: UserRole.ADMIN
   })
 
   return {

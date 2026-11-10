@@ -1,5 +1,5 @@
 import { Request, Response } from "express"
-import { SaasTenant } from "../config/masterDatabase"
+import { SaasPlatformAdmin, SaasTenant } from "../config/masterDatabase"
 import { tenantPoolManager } from "../config/tenantPoolManager"
 import { getCurrentTenantId, runWithTenantContext } from "../config/tenantContext"
 import {
@@ -181,7 +181,31 @@ export const getCurrentTenantDetails = async (
   res: Response
 ): Promise<void> => {
   try {
-    const tenantId = req.tenant?.id || getCurrentTenantId()
+    const isGlobalControlPlaneOnly =
+      req.user?.role === UserRole.SUPER_ADMIN &&
+      !req.user?.tenantId &&
+      !req.header("x-workspace-slug")
+
+    if (isGlobalControlPlaneOnly) {
+      const totalTenants = await SaasTenant.count()
+      res.status(200).json({
+        isGlobalControlPlane: true,
+        tenant: null,
+        usage: {
+          tenants: totalTenants,
+          employees: 0,
+          branches: 0
+        },
+        subscriptionPlans: Object.values(SUBSCRIPTION_PLANS),
+        performance: {
+          cache: cacheService.getStats(),
+          connectionPools: tenantPoolManager.getTelemetry()
+        }
+      })
+      return
+    }
+
+    const tenantId = req.user?.tenantId || req.tenant?.id || getCurrentTenantId()
     const tenant =
       (await SaasTenant.findByPk(tenantId)) ||
       (await SaasTenant.findOne({ where: { slug: "ijse" } }))
@@ -487,6 +511,57 @@ export const switchTenantWorkspace = async (
         plan: targetTenant.plan,
         status: targetTenant.status,
         dbStrategy: targetTenant.dbStrategy
+      }
+    })
+  } catch (error: any) {
+    res.status(500).json({ message: error.message })
+  }
+}
+
+export const exitTenantWorkspace = async (
+  req: AuthRequest,
+  res: Response
+): Promise<void> => {
+  try {
+    if (req.user?.role !== UserRole.SUPER_ADMIN) {
+      res.status(403).json({
+        message: "Only Global SUPER_ADMIN can return to the SaaS Control Plane."
+      })
+      return
+    }
+
+    const platformAdmin =
+      (await SaasPlatformAdmin.findOne({
+        where: { email: "shamodha7@gmail.com" }
+      })) || (await SaasPlatformAdmin.findOne())
+
+    const rootId = platformAdmin?.id || req.user.id
+    const rootName = platformAdmin?.fullName || "Shamodha Sahan"
+    const rootEmail = platformAdmin?.email || "shamodha7@gmail.com"
+
+    const token = generateToken({
+      id: rootId,
+      role: UserRole.SUPER_ADMIN
+    })
+    const refreshToken = generateRefreshToken({
+      id: rootId,
+      role: UserRole.SUPER_ADMIN
+    })
+
+    res.status(200).json({
+      message: "Returned to Global SaaS Control Plane (Tenant-Free Mode)",
+      token,
+      refreshToken,
+      user: {
+        id: rootId,
+        employeeCode: "SAAS-ROOT",
+        fullName: rootName,
+        email: rootEmail,
+        role: UserRole.SUPER_ADMIN,
+        status: AccountStatus.ACTIVE,
+        tenantId: null,
+        tenantSlug: null,
+        tenantName: "Global SaaS Control Plane"
       }
     })
   } catch (error: any) {
