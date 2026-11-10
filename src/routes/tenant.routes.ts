@@ -4,6 +4,7 @@ import {
   listAllTenants,
   onboardTenantController,
   resolveWorkspacePublic,
+  switchTenantWorkspace,
   testCustomDatabase,
   updateTenantDatabaseConfig
 } from "../controllers/tenant.controller"
@@ -21,6 +22,7 @@ router.post("/onboard", onboardTenantController)
 router.use(authenticate)
 router.get("/current", requireManagement, getCurrentTenantDetails)
 router.get("/", requireAdmin, listAllTenants)
+router.post("/:id/switch", requireAdmin, switchTenantWorkspace)
 router.put("/current/database", requireAdmin, updateTenantDatabaseConfig)
 router.put("/:id/database", requireAdmin, updateTenantDatabaseConfig)
 

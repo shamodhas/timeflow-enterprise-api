@@ -1,7 +1,7 @@
 import { Request, Response } from "express"
 import { SaasTenant } from "../config/masterDatabase"
 import { tenantPoolManager } from "../config/tenantPoolManager"
-import { getCurrentTenantId } from "../config/tenantContext"
+import { getCurrentTenantId, runWithTenantContext } from "../config/tenantContext"
 import {
   onboardNewTenant,
   provisionTenantDatabaseSchema,
@@ -17,7 +17,8 @@ import { generateRefreshToken, generateToken } from "../utils/jwt"
 import { AuthRequest } from "../middlewares/authenticate"
 import { lookupTenantByEmail } from "../middlewares/tenant.middleware"
 import { Branch, Employee } from "../models"
-import { UserRole } from "../types/database.enums"
+import { AccountStatus, UserRole } from "../types/database.enums"
+import { hashPassword } from "../utils/password"
 
 export const resolveWorkspacePublic = async (
   req: Request,
@@ -248,6 +249,7 @@ export const updateTenantDatabaseConfig = async (
       primaryColor,
       timezone,
       plan,
+      status,
       maxEmployees,
       maxBranches
     } = req.body ?? {}
@@ -282,6 +284,7 @@ export const updateTenantDatabaseConfig = async (
       primaryColor: primaryColor || tenant.primaryColor,
       timezone: timezone || tenant.timezone,
       plan: plan || tenant.plan,
+      status: status || tenant.status,
       maxEmployees: Number(maxEmployees) || tenant.maxEmployees,
       maxBranches: Number(maxBranches) || tenant.maxBranches,
       dbUrlEncrypted: updatedEncryptedUrl,
@@ -355,6 +358,122 @@ export const listAllTenants = async (
       telemetry: {
         cache: cacheService.getStats(),
         pools: tenantPoolManager.getTelemetry()
+      }
+    })
+  } catch (error: any) {
+    res.status(500).json({ message: error.message })
+  }
+}
+
+export const switchTenantWorkspace = async (
+  req: AuthRequest,
+  res: Response
+): Promise<void> => {
+  try {
+    if (req.user?.role !== UserRole.SUPER_ADMIN) {
+      res.status(403).json({
+        message: "Only SUPER_ADMIN can switch across tenant workspaces."
+      })
+      return
+    }
+
+    const idOrSlug = (req.params.id || req.body?.tenantId || "").trim()
+    if (!idOrSlug) {
+      res.status(400).json({ message: "Target tenant ID or slug is required." })
+      return
+    }
+
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      idOrSlug
+    )
+    const targetTenant = isUuid
+      ? await SaasTenant.findByPk(idOrSlug)
+      : await SaasTenant.findOne({ where: { slug: idOrSlug.toLowerCase() } })
+
+    if (!targetTenant) {
+      res.status(404).json({ message: "Target tenant workspace not found." })
+      return
+    }
+
+    const poolEntry = await tenantPoolManager.getTenantPool(targetTenant.id)
+    if (!poolEntry) {
+      res.status(500).json({
+        message: "Could not initialize isolated database pool for target tenant."
+      })
+      return
+    }
+
+    await provisionTenantDatabaseSchema(poolEntry.sequelize)
+
+    const targetAdmin = await runWithTenantContext(
+      {
+        tenantId: targetTenant.id,
+        tenantSlug: targetTenant.slug,
+        tenantName: targetTenant.name,
+        dbStrategy: targetTenant.dbStrategy,
+        sequelize: poolEntry.sequelize
+      },
+      async () => {
+        const superAdminEmail = "shamodha7@gmail.com"
+        let adminRecord =
+          (await Employee.findOne({ where: { email: superAdminEmail } })) ||
+          (await Employee.findOne({ where: { role: UserRole.SUPER_ADMIN } })) ||
+          (await Employee.findOne({ where: { role: UserRole.ADMIN } }))
+
+        if (!adminRecord) {
+          const passwordHash = await hashPassword(
+            process.env.DEFAULT_ADMIN_PASSWORD || "123456"
+          )
+          adminRecord = await Employee.create({
+            employeeCode: `SA-${targetTenant.slug.toUpperCase().slice(0, 4)}-001`,
+            fullName: "Shamodha Sahan (Platform Super Admin)",
+            email: superAdminEmail,
+            passwordHash,
+            role: UserRole.SUPER_ADMIN,
+            status: AccountStatus.ACTIVE
+          })
+        }
+
+        return adminRecord
+      }
+    )
+
+    const token = generateToken({
+      id: targetAdmin.id,
+      role: UserRole.SUPER_ADMIN,
+      tenantId: targetTenant.id,
+      tenantSlug: targetTenant.slug
+    })
+
+    const refreshToken = generateRefreshToken({
+      id: targetAdmin.id,
+      role: UserRole.SUPER_ADMIN,
+      tenantId: targetTenant.id,
+      tenantSlug: targetTenant.slug
+    })
+
+    res.status(200).json({
+      message: `Switched active workspace to ${targetTenant.name} (${targetTenant.slug})`,
+      token,
+      refreshToken,
+      user: {
+        id: targetAdmin.id,
+        employeeCode: targetAdmin.employeeCode,
+        fullName: targetAdmin.fullName,
+        email: targetAdmin.email,
+        role: UserRole.SUPER_ADMIN,
+        status: targetAdmin.status,
+        tenantId: targetTenant.id,
+        tenantSlug: targetTenant.slug,
+        tenantName: targetTenant.name
+      },
+      tenant: {
+        id: targetTenant.id,
+        name: targetTenant.name,
+        slug: targetTenant.slug,
+        plan: targetTenant.plan,
+        status: targetTenant.status,
+        dbStrategy: targetTenant.dbStrategy
       }
     })
   } catch (error: any) {
