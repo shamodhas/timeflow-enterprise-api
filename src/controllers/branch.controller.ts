@@ -4,6 +4,7 @@ import { Branch } from "../models"
 import { isValidCoordinates } from "../utils/geo.utils"
 import { cacheService } from "../services/cache.service"
 import { getCurrentTenantId } from "../config/tenantContext"
+import { checkBranchQuota } from "../services/subscription.service"
 
 const validateBranch = (body: Record<string, unknown>) => {
   const name = typeof body.name === "string" ? body.name.trim() : ""
@@ -48,6 +49,15 @@ export const createBranch = async (
   if (!values) {
     res.status(400).json({
       message: "Provide a branch name, valid coordinates, and a positive radius in meters."
+    })
+    return
+  }
+
+  const quota = await checkBranchQuota(1)
+  if (!quota.allowed) {
+    res.status(403).json({
+      code: "SUBSCRIPTION_QUOTA_EXCEEDED",
+      message: quota.message
     })
     return
   }

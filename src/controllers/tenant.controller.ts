@@ -7,6 +7,7 @@ import {
   provisionTenantDatabaseSchema,
   testDatabaseConnection
 } from "../services/tenantProvisioner.service"
+import { SUBSCRIPTION_PLANS } from "../services/subscription.service"
 import { cacheService } from "../services/cache.service"
 import {
   decryptConnectionUrl,
@@ -225,6 +226,7 @@ export const getCurrentTenantDetails = async (
         employees: employeeCount,
         branches: branchCount
       },
+      subscriptionPlans: Object.values(SUBSCRIPTION_PLANS),
       performance: {
         cache: cacheService.getStats(),
         connectionPools: tenantPoolManager.getTelemetry()
@@ -279,14 +281,25 @@ export const updateTenantDatabaseConfig = async (
       updatedStrategy = dbStrategy || "BYOD_CUSTOM"
     }
 
+    const nextPlan = (plan || tenant.plan) as keyof typeof SUBSCRIPTION_PLANS
+    const planDefaults = SUBSCRIPTION_PLANS[nextPlan]
+
     await tenant.update({
       name: name?.trim() || tenant.name,
       primaryColor: primaryColor || tenant.primaryColor,
       timezone: timezone || tenant.timezone,
-      plan: plan || tenant.plan,
-      status: status || tenant.status,
-      maxEmployees: Number(maxEmployees) || tenant.maxEmployees,
-      maxBranches: Number(maxBranches) || tenant.maxBranches,
+      plan: nextPlan,
+      status:
+        status ||
+        (plan && plan !== "FREE_TRIAL" && tenant.status === "TRIAL"
+          ? "ACTIVE"
+          : tenant.status),
+      maxEmployees:
+        Number(maxEmployees) ||
+        (plan && planDefaults ? planDefaults.maxEmployees : tenant.maxEmployees),
+      maxBranches:
+        Number(maxBranches) ||
+        (plan && planDefaults ? planDefaults.maxBranches : tenant.maxBranches),
       dbUrlEncrypted: updatedEncryptedUrl,
       dbStrategy: updatedStrategy,
       dbSslRequired: updatedSsl

@@ -9,12 +9,22 @@ import { hashPassword } from "../utils/password"
 import { grantInitialLeaves } from "../utils/leave.grant"
 import { getCurrentTenantId, getCurrentTenantSlug } from "../config/tenantContext"
 import { registerUserInMasterLookup } from "../services/tenantProvisioner.service"
+import { checkEmployeeQuota } from "../services/subscription.service"
 import { cacheService } from "../services/cache.service"
 
 export const createEmployee = async (
   req: AuthRequest,
   res: Response
 ): Promise<void> => {
+  const quota = await checkEmployeeQuota(1)
+  if (!quota.allowed) {
+    res.status(403).json({
+      code: "SUBSCRIPTION_QUOTA_EXCEEDED",
+      message: quota.message
+    })
+    return
+  }
+
   const t = await sequelize.transaction()
   try {
     const {
@@ -71,6 +81,15 @@ export const inviteEmployee = async (
   req: AuthRequest,
   res: Response
 ): Promise<void> => {
+  const quota = await checkEmployeeQuota(1)
+  if (!quota.allowed) {
+    res.status(403).json({
+      code: "SUBSCRIPTION_QUOTA_EXCEEDED",
+      message: quota.message
+    })
+    return
+  }
+
   const t = await sequelize.transaction()
   try {
     const { employeeCode, fullName, email, role, departmentId, initialLeaves } =
